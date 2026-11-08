@@ -5,6 +5,7 @@ test_seo_baseline.py checks the build in memory; this file checks what is actual
 Run: python3 -m unittest discover -s tests"""
 import html
 import re
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -16,7 +17,15 @@ import build_site  # noqa: E402
 
 SITE = build_site.SITE
 CODES = set(build_site.CODES)
-SKIP_DIRS = {".git", "src", "scripts", "tests", "assets", "shared", "locales", "node_modules"}
+SKIP_DIRS = {"src", "scripts", "tests", "assets", "shared", "locales"}  # templates and tooling, not pages
+# Committed pages meant to stay out of search; any other noindex is a defect.
+# 404.html: the error page. en/index.html: redirect stub to / (noindex, canonical /, not in the sitemap; see build_site.py).
+NOINDEX_PAGES = {"404.html", "en/index.html"}
+
+
+def tracked_html():
+    out = subprocess.run(["git", "ls-files", "*.html"], cwd=ROOT, check=True, capture_output=True, text=True).stdout
+    return [r for r in out.splitlines() if r.split("/")[0] not in SKIP_DIRS and (ROOT / r).is_file()]
 
 
 def tag(page, pattern):
@@ -48,18 +57,22 @@ def url_to_file(url):
 class SeoInvariants(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.html = {}
-        for f in ROOT.rglob("*.html"):
-            rel = f.relative_to(ROOT)
-            if rel.parts[0] in SKIP_DIRS:
-                continue
-            cls.html[rel.as_posix()] = f.read_text(encoding="utf-8")
+        cls.html = {rel: (ROOT / rel).read_text(encoding="utf-8") for rel in tracked_html()}
         cls.pages = {k: v for k, v in cls.html.items() if indexable(v)}
+        cls.noindex = {k for k, v in cls.html.items() if not indexable(v)}
         cls.sitemap = (ROOT / "sitemap.xml").read_text(encoding="utf-8")
         cls.by_url = {canonical_of(v): k for k, v in cls.pages.items()}
 
+    def test_noindex_pages_are_exactly_the_allow_list(self):
+        self.assertEqual(self.noindex, NOINDEX_PAGES)
+
+    def test_committed_indexable_pages_are_the_pages_the_build_produces(self):
+        built = build_site.build(ROOT)
+        expected = {k for k, v in built.items() if k.endswith(".html") and indexable(v)}
+        self.assertEqual(set(self.pages), expected)
+
     def test_there_are_committed_pages_in_every_language(self):
-        self.assertGreater(len(self.pages), 100)
+        self.assertTrue(self.pages)
         for code in CODES:
             self.assertTrue([r for r in self.pages if r.startswith(code + "/")], code)
 
@@ -103,7 +116,7 @@ class SeoInvariants(unittest.TestCase):
 
     def test_every_sitemap_loc_is_a_committed_file(self):
         locs = re.findall(r"<loc>(.*?)</loc>", self.sitemap)
-        self.assertGreater(len(locs), 100)
+        self.assertTrue(locs)
         for loc in locs:
             f = url_to_file(html.unescape(loc))
             self.assertTrue(f and f.is_file(), "sitemap <loc> without a file: %s" % loc)
