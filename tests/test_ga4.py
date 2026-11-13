@@ -11,6 +11,7 @@ import build_site  # noqa: E402
 
 GA_ID = "G-XG4BH800J0"
 OPTOUT = "https://tools.google.com/dlpage/gaoptout"
+PRIVACY_LANGS = [c for c, d in build_site.load_content(ROOT).items() if "privacy" in d]
 
 
 class Ga4(unittest.TestCase):
@@ -48,20 +49,19 @@ class Ga4(unittest.TestCase):
             self.assertNotIn(GA_ID, (ROOT / rel).read_text(encoding="utf-8"))
 
     def test_privacy_website_section_matches_the_tracking(self):
-        for c in build_site.privacy_codes():
-            rel = "privacy/index.html" if c == "en" else "%s/privacy/index.html" % c
+        for c in PRIVACY_LANGS:
             with self.subTest(c):
-                t = self.html[rel]
+                data =json.loads((ROOT / "content" / ("%s.json" % c)).read_text(encoding="utf-8"))["privacy"]
+                t = json.dumps(data, ensure_ascii=False)
                 self.assertIn("Google Analytics", t)
                 self.assertIn("_ga", t)
                 self.assertIn(OPTOUT, t)
                 self.assertIn("Cloudflare", t)
-                self.assertIn("2026-11-01", t)
 
     def test_app_sections_are_untouched(self):
         # the privacy page is shared with the app: only section 3 (the website) may mention the site's analytics
-        for c in build_site.privacy_codes():
-            sections = json.loads((ROOT / "content" / ("%s.json" % c)).read_text(encoding="utf-8"))["privacy"]["sections"]
+        for c in PRIVACY_LANGS:
+            sections =json.loads((ROOT / "content" / ("%s.json" % c)).read_text(encoding="utf-8"))["privacy"]["sections"]
             self.assertEqual(len(sections), 4, c)
             for i in (0, 1, 3):
                 self.assertNotIn("Google Analytics", json.dumps(sections[i], ensure_ascii=False), c)
