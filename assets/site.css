@@ -10,7 +10,7 @@
     --sage-soft:#8FAF8F;  /* sage on dark (terminal waveform) */
     --gold:#C9A84C;       /* completion accent (borders / glyphs) */
     --gold-deep:#8A6D2E;  /* gold TEXT on light (AA) */
-    --gray:#8A909B;       /* faint mono labels */
+    --gray:#636975;       /* faint mono labels — WCAG AA 4.5:1+ on paper/paper-2/card (#298) */
     --line:rgba(27,31,39,.12);         /* hairline on light */
     --line-dark:rgba(245,240,232,.10); /* hairline inside dark terminal */
     --mono:'JetBrains Mono','Noto Sans Arabic','Noto Sans Devanagari',ui-monospace,monospace;
@@ -255,7 +255,7 @@
   .foot-links{margin-top:28px;display:flex;flex-wrap:wrap;gap:4px 24px;justify-content:center;font-size:13px;color:var(--gray);}
   .foot-links a{text-decoration:none;transition:color .3s;}
   .foot-links a:hover{color:var(--ink);}
-  .foot-studio{margin-top:26px;font-size:12px;letter-spacing:.06em;color:#A8AEB8;}
+  .foot-studio{margin-top:26px;font-size:12px;letter-spacing:.06em;color:var(--gray);}
 
   /* ---------- language selector (minimal, mono, top-right) ---------- */
   .langsel{
