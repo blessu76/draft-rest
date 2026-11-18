@@ -10,7 +10,7 @@
     --sage-soft:#8FAF8F;  /* sage on dark (terminal waveform) */
     --gold:#C9A84C;       /* completion accent (borders / glyphs) */
     --gold-deep:#8A6D2E;  /* gold TEXT on light (AA) */
-    --gray:#8A909B;       /* faint mono labels */
+    --gray:#5F6571;       /* faint mono labels — WCAG AA 4.5:1+ on paper/paper-2/card (small 11.5–12px text) */
     --line:rgba(27,31,39,.12);         /* hairline on light */
     --line-dark:rgba(245,240,232,.10); /* hairline inside dark terminal */
     --mono:'JetBrains Mono','Noto Sans Arabic','Noto Sans Devanagari','Noto Sans Thai',ui-monospace,monospace;
@@ -18,7 +18,7 @@
   }
   /* web kit theme (vendor/ipe_web_kit · assets/ipe-kit.css): kit pieces read only --ipe-*; unset tokens use the kit defaults */
   :root{
-    --ipe-muted:#A8AEB8;
+    --ipe-muted:var(--gray);
     --ipe-line:var(--line);
     --ipe-accent:var(--gold-deep);
     --ipe-font-sans:var(--sans);
