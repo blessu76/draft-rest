@@ -7,7 +7,14 @@
     <atom:link href="https://draft.ipe.rest/de/journal/feed.xml" rel="self" type="application/rss+xml"/>
     <description>Kurze Anleitungen, wie aus Gesprochenem eine Geschichte wird, die Menschen wirklich lesen – vom draft()-Team.</description>
     <language>de</language>
-    <lastBuildDate>Sat, 28 Nov 2026 15:31:00 +0900</lastBuildDate>
+    <lastBuildDate>Sun, 29 Nov 2026 18:13:00 +0900</lastBuildDate>
+    <item>
+      <title>Setze denselben Satz in zwei verschiedene Momente</title>
+      <link>https://draft.ipe.rest/de/journal/a-repeated-line/</link>
+      <guid isPermaLink="true">https://draft.ipe.rest/de/journal/a-repeated-line/</guid>
+      <pubDate>Sun, 29 Nov 2026 18:13:00 +0900</pubDate>
+      <description>Verwende einen alltäglichen Satz an zwei Stellen einer Geschichte. Wenn sich ändert, wer spricht oder was passiert ist, klingen dieselben Worte anders.</description>
+    </item>
     <item>
       <title>Wenn man fragt, wie es sich anfühlte, antworten Sie mit einer Szene</title>
       <link>https://draft.ipe.rest/de/journal/answer-with-a-scene/</link>

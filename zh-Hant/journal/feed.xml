@@ -7,7 +7,14 @@
     <atom:link href="https://draft.ipe.rest/zh-Hant/journal/feed.xml" rel="self" type="application/rss+xml"/>
     <description>簡短的指南，教你把說出口的話變成人們真的會讀的故事——來自 draft() 背後的團隊。</description>
     <language>zh-Hant</language>
-    <lastBuildDate>Sat, 28 Nov 2026 15:31:00 +0900</lastBuildDate>
+    <lastBuildDate>Sun, 29 Nov 2026 18:13:00 +0900</lastBuildDate>
+    <item>
+      <title>把同一句話放進兩個不同的時刻</title>
+      <link>https://draft.ipe.rest/zh-Hant/journal/a-repeated-line/</link>
+      <guid isPermaLink="true">https://draft.ipe.rest/zh-Hant/journal/a-repeated-line/</guid>
+      <pubDate>Sun, 29 Nov 2026 18:13:00 +0900</pubDate>
+      <description>把一句平常的話放進故事的兩個時刻。說話的人或中間發生的事一變，同一句話聽起來就會不同。</description>
+    </item>
     <item>
       <title>被問到感覺如何時，用一個場景來回答</title>
       <link>https://draft.ipe.rest/zh-Hant/journal/answer-with-a-scene/</link>

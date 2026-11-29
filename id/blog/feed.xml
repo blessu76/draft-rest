@@ -7,7 +7,14 @@
     <atom:link href="https://draft.ipe.rest/id/journal/feed.xml" rel="self" type="application/rss+xml"/>
     <description>Panduan singkat untuk mengubah ucapanmu menjadi cerita yang benar-benar dibaca orang, dari tim draft().</description>
     <language>id</language>
-    <lastBuildDate>Sat, 28 Nov 2026 15:31:00 +0900</lastBuildDate>
+    <lastBuildDate>Sun, 29 Nov 2026 18:13:00 +0900</lastBuildDate>
+    <item>
+      <title>Letakkan kalimat yang sama di dua momen berbeda</title>
+      <link>https://draft.ipe.rest/id/journal/a-repeated-line/</link>
+      <guid isPermaLink="true">https://draft.ipe.rest/id/journal/a-repeated-line/</guid>
+      <pubDate>Sun, 29 Nov 2026 18:13:00 +0900</pubDate>
+      <description>Pakai satu kalimat biasa di dua momen dalam cerita. Ubah siapa yang mengatakannya atau apa yang telah terjadi, dan kalimat itu bisa terdengar berbeda.</description>
+    </item>
     <item>
       <title>Saat ditanya bagaimana rasanya, jawablah dengan sebuah adegan</title>
       <link>https://draft.ipe.rest/id/journal/answer-with-a-scene/</link>

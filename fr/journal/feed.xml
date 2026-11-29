@@ -7,7 +7,14 @@
     <atom:link href="https://draft.ipe.rest/fr/journal/feed.xml" rel="self" type="application/rss+xml"/>
     <description>De courts guides pour transformer ce que vous dites en une histoire que l&#x27;on lit vraiment, par l&#x27;équipe de draft().</description>
     <language>fr</language>
-    <lastBuildDate>Sat, 28 Nov 2026 15:31:00 +0900</lastBuildDate>
+    <lastBuildDate>Sun, 29 Nov 2026 18:13:00 +0900</lastBuildDate>
+    <item>
+      <title>Placez la même réplique à deux moments différents</title>
+      <link>https://draft.ipe.rest/fr/journal/a-repeated-line/</link>
+      <guid isPermaLink="true">https://draft.ipe.rest/fr/journal/a-repeated-line/</guid>
+      <pubDate>Sun, 29 Nov 2026 18:13:00 +0900</pubDate>
+      <description>Placez une réplique ordinaire à deux moments d’un récit. Si la personne qui parle ou la situation change, les mêmes mots peuvent sonner autrement.</description>
+    </item>
     <item>
       <title>Quand on vous demande ce que vous avez ressenti, répondez par une scène</title>
       <link>https://draft.ipe.rest/fr/journal/answer-with-a-scene/</link>

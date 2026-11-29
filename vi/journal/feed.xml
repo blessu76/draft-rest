@@ -7,7 +7,14 @@
     <atom:link href="https://draft.ipe.rest/vi/journal/feed.xml" rel="self" type="application/rss+xml"/>
     <description>Những hướng dẫn ngắn để biến điều bạn nói thành câu chuyện người ta thực sự đọc — từ đội ngũ draft().</description>
     <language>vi</language>
-    <lastBuildDate>Sat, 28 Nov 2026 15:31:00 +0900</lastBuildDate>
+    <lastBuildDate>Sun, 29 Nov 2026 18:13:00 +0900</lastBuildDate>
+    <item>
+      <title>Đặt cùng một câu nói vào hai khoảnh khắc khác nhau</title>
+      <link>https://draft.ipe.rest/vi/journal/a-repeated-line/</link>
+      <guid isPermaLink="true">https://draft.ipe.rest/vi/journal/a-repeated-line/</guid>
+      <pubDate>Sun, 29 Nov 2026 18:13:00 +0900</pubDate>
+      <description>Dùng một câu nói bình thường ở hai khoảnh khắc trong truyện. Khi người nói hoặc chuyện xảy ra trước đó thay đổi, câu ấy có thể nghe khác đi.</description>
+    </item>
     <item>
       <title>Khi được hỏi cảm thấy thế nào, hãy trả lời bằng một cảnh</title>
       <link>https://draft.ipe.rest/vi/journal/answer-with-a-scene/</link>

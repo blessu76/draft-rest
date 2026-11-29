@@ -7,7 +7,14 @@
     <atom:link href="https://draft.ipe.rest/journal/feed.xml" rel="self" type="application/rss+xml"/>
     <description>Short guides on turning what you say into a story people actually read — from the team behind draft().</description>
     <language>en</language>
-    <lastBuildDate>Sat, 28 Nov 2026 15:31:00 +0900</lastBuildDate>
+    <lastBuildDate>Sun, 29 Nov 2026 18:13:00 +0900</lastBuildDate>
+    <item>
+      <title>Put the same line in two different moments</title>
+      <link>https://draft.ipe.rest/journal/a-repeated-line/</link>
+      <guid isPermaLink="true">https://draft.ipe.rest/journal/a-repeated-line/</guid>
+      <pubDate>Sun, 29 Nov 2026 18:13:00 +0900</pubDate>
+      <description>Place an ordinary line in two moments of a story. Change who says it or what has happened, and the same words can land differently.</description>
+    </item>
     <item>
       <title>When asked how it felt, answer with a scene</title>
       <link>https://draft.ipe.rest/journal/answer-with-a-scene/</link>

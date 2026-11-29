@@ -7,7 +7,14 @@
     <atom:link href="https://draft.ipe.rest/th/journal/feed.xml" rel="self" type="application/rss+xml"/>
     <description>คู่มือสั้น ๆ ว่าด้วยการเปลี่ยนสิ่งที่คุณพูดให้เป็นเรื่องที่คนอ่านจริง ๆ จากทีมที่อยู่เบื้องหลัง draft()</description>
     <language>th</language>
-    <lastBuildDate>Sat, 28 Nov 2026 15:31:00 +0900</lastBuildDate>
+    <lastBuildDate>Sun, 29 Nov 2026 18:13:00 +0900</lastBuildDate>
+    <item>
+      <title>ลองวางประโยคเดียวกันไว้ในสองช่วงที่ต่างกัน</title>
+      <link>https://draft.ipe.rest/th/journal/a-repeated-line/</link>
+      <guid isPermaLink="true">https://draft.ipe.rest/th/journal/a-repeated-line/</guid>
+      <pubDate>Sun, 29 Nov 2026 18:13:00 +0900</pubDate>
+      <description>ใส่คำพูดธรรมดาประโยคหนึ่งไว้ในสองช่วงของเรื่อง เมื่อคนพูดหรือเหตุการณ์ก่อนหน้าเปลี่ยนไป คำเดิมก็อาจฟังต่างไป</description>
+    </item>
     <item>
       <title>เมื่อถูกถามว่ารู้สึกอย่างไร ลองตอบด้วยฉากหนึ่งฉาก</title>
       <link>https://draft.ipe.rest/th/journal/answer-with-a-scene/</link>

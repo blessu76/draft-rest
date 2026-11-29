@@ -7,7 +7,14 @@
     <atom:link href="https://draft.ipe.rest/ko/journal/feed.xml" rel="self" type="application/rss+xml"/>
     <description>말한 것을 사람들이 실제로 읽는 이야기로 바꾸는 짧은 가이드 — draft() 팀이 씁니다.</description>
     <language>ko</language>
-    <lastBuildDate>Sat, 28 Nov 2026 15:31:00 +0900</lastBuildDate>
+    <lastBuildDate>Sun, 29 Nov 2026 18:13:00 +0900</lastBuildDate>
+    <item>
+      <title>같은 한마디를 다른 순간에 놓아 보세요</title>
+      <link>https://draft.ipe.rest/ko/journal/a-repeated-line/</link>
+      <guid isPermaLink="true">https://draft.ipe.rest/ko/journal/a-repeated-line/</guid>
+      <pubDate>Sun, 29 Nov 2026 18:13:00 +0900</pubDate>
+      <description>평범한 한마디를 이야기 속 두 순간에 써 보세요. 누가 말하고 무슨 일이 있었는지가 달라지면 같은 문장도 새롭게 들립니다.</description>
+    </item>
     <item>
       <title>기분이 어땠냐는 질문에는 장면으로 답해 보세요</title>
       <link>https://draft.ipe.rest/ko/journal/answer-with-a-scene/</link>

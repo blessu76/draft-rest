@@ -7,7 +7,14 @@
     <atom:link href="https://draft.ipe.rest/pt-BR/journal/feed.xml" rel="self" type="application/rss+xml"/>
     <description>Guias curtos para transformar o que você fala em uma história que as pessoas realmente leem, da equipe do draft().</description>
     <language>pt-BR</language>
-    <lastBuildDate>Sat, 28 Nov 2026 15:31:00 +0900</lastBuildDate>
+    <lastBuildDate>Sun, 29 Nov 2026 18:13:00 +0900</lastBuildDate>
+    <item>
+      <title>Coloque a mesma fala em dois momentos diferentes</title>
+      <link>https://draft.ipe.rest/pt-BR/journal/a-repeated-line/</link>
+      <guid isPermaLink="true">https://draft.ipe.rest/pt-BR/journal/a-repeated-line/</guid>
+      <pubDate>Sun, 29 Nov 2026 18:13:00 +0900</pubDate>
+      <description>Use uma fala comum em dois momentos da história. Mude quem fala ou o que aconteceu entre as duas cenas e as palavras podem soar diferentes.</description>
+    </item>
     <item>
       <title>Quando perguntarem como foi, responda com uma cena</title>
       <link>https://draft.ipe.rest/pt-BR/journal/answer-with-a-scene/</link>
