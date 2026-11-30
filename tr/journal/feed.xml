@@ -7,7 +7,14 @@
     <atom:link href="https://draft.ipe.rest/tr/journal/feed.xml" rel="self" type="application/rss+xml"/>
     <description>Söylediklerini insanların gerçekten okuyacağı bir hikâyeye çevirmek için kısa rehberler — draft() ekibinden.</description>
     <language>tr</language>
-    <lastBuildDate>Sun, 29 Nov 2026 18:13:00 +0900</lastBuildDate>
+    <lastBuildDate>Mon, 30 Nov 2026 14:31:00 +0900</lastBuildDate>
+    <item>
+      <title>Geçmişteki bir sahneyi şimdiki zamanla yazmayı deneyin</title>
+      <link>https://draft.ipe.rest/tr/journal/write-it-in-present/</link>
+      <guid isPermaLink="true">https://draft.ipe.rest/tr/journal/write-it-in-present/</guid>
+      <pubDate>Mon, 30 Nov 2026 14:31:00 +0900</pubDate>
+      <description>Geçmişten kısa bir anı şimdiki zamana taşıyın. O anda öğrenebildiklerinizi sırasıyla yazın ki okur da olup biteni anbean izleyebilsin.</description>
+    </item>
     <item>
       <title>Aynı sözü iki farklı ana yerleştirin</title>
       <link>https://draft.ipe.rest/tr/journal/a-repeated-line/</link>

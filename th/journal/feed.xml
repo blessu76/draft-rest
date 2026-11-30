@@ -7,7 +7,14 @@
     <atom:link href="https://draft.ipe.rest/th/journal/feed.xml" rel="self" type="application/rss+xml"/>
     <description>คู่มือสั้น ๆ ว่าด้วยการเปลี่ยนสิ่งที่คุณพูดให้เป็นเรื่องที่คนอ่านจริง ๆ จากทีมที่อยู่เบื้องหลัง draft()</description>
     <language>th</language>
-    <lastBuildDate>Sun, 29 Nov 2026 18:13:00 +0900</lastBuildDate>
+    <lastBuildDate>Mon, 30 Nov 2026 14:31:00 +0900</lastBuildDate>
+    <item>
+      <title>ลองเขียนฉากในอดีตให้เหมือนกำลังเกิดขึ้น</title>
+      <link>https://draft.ipe.rest/th/journal/write-it-in-present/</link>
+      <guid isPermaLink="true">https://draft.ipe.rest/th/journal/write-it-in-present/</guid>
+      <pubDate>Mon, 30 Nov 2026 14:31:00 +0900</pubDate>
+      <description>ลองเขียนเหตุการณ์สั้น ๆ ในอดีตให้เหมือนเกิดขึ้นตอนนี้ เล่าตามลำดับที่รู้ในตอนนั้น แล้วผู้อ่านจะตามไปได้ทีละจังหวะ</description>
+    </item>
     <item>
       <title>ลองวางประโยคเดียวกันไว้ในสองช่วงที่ต่างกัน</title>
       <link>https://draft.ipe.rest/th/journal/a-repeated-line/</link>

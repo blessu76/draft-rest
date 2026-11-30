@@ -7,7 +7,14 @@
     <atom:link href="https://draft.ipe.rest/journal/feed.xml" rel="self" type="application/rss+xml"/>
     <description>Short guides on turning what you say into a story people actually read — from the team behind draft().</description>
     <language>en</language>
-    <lastBuildDate>Sun, 29 Nov 2026 18:13:00 +0900</lastBuildDate>
+    <lastBuildDate>Mon, 30 Nov 2026 14:31:00 +0900</lastBuildDate>
+    <item>
+      <title>Try writing a past scene in the present tense</title>
+      <link>https://draft.ipe.rest/journal/write-it-in-present/</link>
+      <guid isPermaLink="true">https://draft.ipe.rest/journal/write-it-in-present/</guid>
+      <pubDate>Mon, 30 Nov 2026 14:31:00 +0900</pubDate>
+      <description>Put a brief moment from the past into the present tense. Write what you could know as it happened so the reader can follow it a moment at a time.</description>
+    </item>
     <item>
       <title>Put the same line in two different moments</title>
       <link>https://draft.ipe.rest/journal/a-repeated-line/</link>

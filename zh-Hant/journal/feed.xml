@@ -7,7 +7,14 @@
     <atom:link href="https://draft.ipe.rest/zh-Hant/journal/feed.xml" rel="self" type="application/rss+xml"/>
     <description>簡短的指南，教你把說出口的話變成人們真的會讀的故事——來自 draft() 背後的團隊。</description>
     <language>zh-Hant</language>
-    <lastBuildDate>Sun, 29 Nov 2026 18:13:00 +0900</lastBuildDate>
+    <lastBuildDate>Mon, 30 Nov 2026 14:31:00 +0900</lastBuildDate>
+    <item>
+      <title>試著用現在式寫一段往事</title>
+      <link>https://draft.ipe.rest/zh-Hant/journal/write-it-in-present/</link>
+      <guid isPermaLink="true">https://draft.ipe.rest/zh-Hant/journal/write-it-in-present/</guid>
+      <pubDate>Mon, 30 Nov 2026 14:31:00 +0900</pubDate>
+      <description>把過去的一小段情景換成現在式。按照當時察覺的順序來寫，讀者就能跟著你一刻一刻走過那個場景。</description>
+    </item>
     <item>
       <title>把同一句話放進兩個不同的時刻</title>
       <link>https://draft.ipe.rest/zh-Hant/journal/a-repeated-line/</link>

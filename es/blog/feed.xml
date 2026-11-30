@@ -7,7 +7,14 @@
     <atom:link href="https://draft.ipe.rest/es/journal/feed.xml" rel="self" type="application/rss+xml"/>
     <description>Guías breves para convertir lo que dices en una historia que la gente sí lee, del equipo de draft().</description>
     <language>es</language>
-    <lastBuildDate>Sun, 29 Nov 2026 18:13:00 +0900</lastBuildDate>
+    <lastBuildDate>Mon, 30 Nov 2026 14:31:00 +0900</lastBuildDate>
+    <item>
+      <title>Prueba a escribir en presente una escena pasada</title>
+      <link>https://draft.ipe.rest/es/journal/write-it-in-present/</link>
+      <guid isPermaLink="true">https://draft.ipe.rest/es/journal/write-it-in-present/</guid>
+      <pubDate>Mon, 30 Nov 2026 14:31:00 +0900</pubDate>
+      <description>Pasa al presente un momento breve del pasado. Cuenta lo que podías saber a medida que ocurría para que quien lee pueda seguirlo paso a paso.</description>
+    </item>
     <item>
       <title>Pon la misma frase en dos momentos distintos</title>
       <link>https://draft.ipe.rest/es/journal/a-repeated-line/</link>

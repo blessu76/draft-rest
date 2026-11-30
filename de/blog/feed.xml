@@ -7,7 +7,14 @@
     <atom:link href="https://draft.ipe.rest/de/journal/feed.xml" rel="self" type="application/rss+xml"/>
     <description>Kurze Anleitungen, wie aus Gesprochenem eine Geschichte wird, die Menschen wirklich lesen – vom draft()-Team.</description>
     <language>de</language>
-    <lastBuildDate>Sun, 29 Nov 2026 18:13:00 +0900</lastBuildDate>
+    <lastBuildDate>Mon, 30 Nov 2026 14:31:00 +0900</lastBuildDate>
+    <item>
+      <title>Schreib eine vergangene Szene im Präsens</title>
+      <link>https://draft.ipe.rest/de/journal/write-it-in-present/</link>
+      <guid isPermaLink="true">https://draft.ipe.rest/de/journal/write-it-in-present/</guid>
+      <pubDate>Mon, 30 Nov 2026 14:31:00 +0900</pubDate>
+      <description>Setze einen kurzen Moment aus der Vergangenheit ins Präsens. Schreib, was du damals der Reihe nach erfahren hast, damit man dem Moment folgen kann.</description>
+    </item>
     <item>
       <title>Setze denselben Satz in zwei verschiedene Momente</title>
       <link>https://draft.ipe.rest/de/journal/a-repeated-line/</link>

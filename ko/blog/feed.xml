@@ -7,7 +7,14 @@
     <atom:link href="https://draft.ipe.rest/ko/journal/feed.xml" rel="self" type="application/rss+xml"/>
     <description>말한 것을 사람들이 실제로 읽는 이야기로 바꾸는 짧은 가이드 — draft() 팀이 씁니다.</description>
     <language>ko</language>
-    <lastBuildDate>Sun, 29 Nov 2026 18:13:00 +0900</lastBuildDate>
+    <lastBuildDate>Mon, 30 Nov 2026 14:31:00 +0900</lastBuildDate>
+    <item>
+      <title>지난 장면을 현재형으로 써 보세요</title>
+      <link>https://draft.ipe.rest/ko/journal/write-it-in-present/</link>
+      <guid isPermaLink="true">https://draft.ipe.rest/ko/journal/write-it-in-present/</guid>
+      <pubDate>Mon, 30 Nov 2026 14:31:00 +0900</pubDate>
+      <description>이미 일어난 일의 짧은 한 대목을 현재형으로 옮겨 보세요. 그때 알 수 있었던 것만 차례대로 쓰면 독자도 한순간씩 따라올 수 있습니다.</description>
+    </item>
     <item>
       <title>같은 한마디를 다른 순간에 놓아 보세요</title>
       <link>https://draft.ipe.rest/ko/journal/a-repeated-line/</link>
