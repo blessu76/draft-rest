@@ -17,7 +17,7 @@ from test_check_queue import ROOT, write
 sys.path.insert(0, str(ROOT / "scripts"))
 import publish_next as publisher  # noqa: E402
 
-WHEN = dt.datetime(2026, 12, 2, 17, 59, tzinfo=publisher.KST)
+WHEN = dt.datetime(2026, 12, 2, 17, 50, tzinfo=publisher.KST)
 
 
 def reviewed(queue, slug):
@@ -49,19 +49,38 @@ class ExternalPublishTest(unittest.TestCase):
         publisher.git(ROOT, "clone", "--quiet", "--shared", "--no-checkout", "--", str(ROOT), str(self.repo))
         self.head = publisher.git(self.repo, "rev-parse", "HEAD").stdout.strip()
         publisher.git(self.repo, "update-ref", publisher.MAIN, self.head)
-        self.args = SimpleNamespace(repo=self.repo, queue=self.queue, dry_run=True)
+        self.peer = root / "peer.json"
+        self.peer.write_text('{"day":"2026-12-02","slot":"12:00"}')
+        self.args = SimpleNamespace(repo=self.repo, queue=self.queue, dry_run=True,
+                                    verify_cutover=False, gh="gh", peer_slot=self.peer)
+        publisher.write_json(self.state / "reservations.json", [])
+        publisher.write_json(self.state / "pawstcard-day.json", {"day": str(WHEN.date()), "no_publish": True})
+        publisher.write_json(self.state / "writer.json", publisher.WRITER)
+        cutover = patch.object(publisher, "verify_cutover")
+        self.cutover = cutover.start()
+        self.addCleanup(cutover.stop)
         self.log = io.StringIO()
         redirect = contextlib.redirect_stdout(self.log)
         redirect.__enter__()
         self.addCleanup(redirect.__exit__, None, None, None)
 
-    def tick(self, verify=lambda slug: False):
-        return publisher.publish_tick(self.args, self.state, now=lambda: WHEN, verify=verify)
+    def order(self, *slugs):
+        publisher.write_json(self.state / "queue-order.json", list(slugs))
+
+    def cli(self, mode):
+        return publisher.main([mode, "--state-dir", str(self.state), "--queue", str(self.queue),
+                               "--peer-slot", str(self.peer)])
+
+    def tick(self, verify=lambda slug: False, now=lambda: WHEN):
+        return publisher.publish_tick(self.args, self.state, now=now, verify=verify)
 
     def test_dry_run_skips_old_unreviewed_post_and_leaves_persistent_files_untouched(self):
         write(self.queue, "a-unreviewed")
-        reviewed(self.queue, "b-reviewed")
+        reviewed(self.queue, "b-reviewed-but-not-ordered")
+        reviewed(self.queue, "c-reviewed")
+        self.order("c-reviewed")
         before = {file: file.read_bytes() for file in self.queue.rglob("*") if file.is_file()}
+        state_before = sorted(self.state.iterdir())
         real_gates = publisher.run_gates
         with patch.object(publisher, "fetch_main") as fetch, patch.object(
             publisher, "run_gates", side_effect=lambda work, full: real_gates(work, full=False)
@@ -69,9 +88,9 @@ class ExternalPublishTest(unittest.TestCase):
             self.tick()
             self.tick()
         fetch.assert_not_called()
-        self.assertEqual(self.log.getvalue().count("DRY_RUN OK b-reviewed"), 2)
-        self.assertIn("REJECTED a-unreviewed", self.log.getvalue())
-        self.assertEqual(list(self.state.iterdir()), [self.repo])
+        self.assertEqual(self.log.getvalue().count("DRY_RUN OK c-reviewed"), 2)
+        self.assertIn("eligible 1/7", self.log.getvalue())
+        self.assertEqual(sorted(self.state.iterdir()), state_before)
         self.assertEqual(publisher.git(self.repo, "rev-parse", "HEAD").stdout.strip(), self.head)
         self.assertEqual(before, {file: file.read_bytes() for file in self.queue.rglob("*") if file.is_file()})
 
@@ -80,10 +99,12 @@ class ExternalPublishTest(unittest.TestCase):
         path = first / publisher.LANG_FILES["tr"]
         path.write_text(path.read_text().replace("copy_review: iris", "copy_review: legacy-2026-11-14"))
         second = reviewed(self.queue, "b-tampered")
+        reviewed(self.queue, "c-reviewed")
+        self.order("a-translation", "b-tampered", "c-reviewed")
         with (second / "en.md").open("a") as handle:
             handle.write("changed after review\n")
         with patch.object(publisher, "run_gates") as gates:
-            with self.assertRaisesRegex(publisher.GateError, "no candidate passes"):
+            with self.assertRaisesRegex(publisher.GateError, "first queued post a-translation"):
                 self.tick()
         gates.assert_not_called()
         self.assertIn("REJECTED a-translation", self.log.getvalue())
@@ -91,6 +112,7 @@ class ExternalPublishTest(unittest.TestCase):
 
     def test_failed_build_cannot_commit_or_push(self):
         reviewed(self.queue, "checked-post")
+        self.order("checked-post")
         self.args.dry_run = False
         real_git = publisher.git
         with patch.object(publisher, "fetch_main"), patch.object(publisher, "git", wraps=real_git) as git:
@@ -104,6 +126,7 @@ class ExternalPublishTest(unittest.TestCase):
     def test_ambiguous_push_reconciles_and_rechecks_live_without_publishing_again(self):
         reviewed(self.queue, "first-post")
         reviewed(self.queue, "second-post")
+        self.order("first-post", "second-post")
         real_git = publisher.git
         real_gates = publisher.run_gates
         attempts = []
@@ -131,6 +154,99 @@ class ExternalPublishTest(unittest.TestCase):
         self.assertEqual({path for path in files if path.startswith("posts/")}, {
             "posts/first-post/" + rel.as_posix() for rel in publisher.LANG_FILES.values()
         })
+
+    def test_hard_failure_latches_across_ticks_and_dry_run_can_diagnose(self):
+        with patch.object(publisher, "publish_tick", side_effect=publisher.GateError("synthetic build")) as tick:
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(self.cli("--publish"), 1)
+                self.assertEqual(self.cli("--publish"), 1)
+            self.assertEqual(tick.call_count, 1)
+        with patch.object(publisher, "publish_tick") as tick:
+            self.assertEqual(self.cli("--dry-run"), 0)
+            tick.assert_called_once()
+        self.assertEqual(json.loads((self.state / "FAILED").read_text()), {"reason": "synthetic build"})
+
+    def test_soft_failure_preserves_pending_and_clean_tick_clears_warning(self):
+        receipt = {"sample": "a" * 40}
+        publisher.write_json(self.state / "pending.json", receipt)
+        with patch.object(publisher, "publish_tick", side_effect=publisher.RetryError("unconfirmed")):
+            self.assertEqual(self.cli("--publish"), 0)
+        self.assertFalse((self.state / "FAILED").exists())
+        self.assertEqual(json.loads((self.state / "SOFT_ALERT").read_text())["pending"], receipt)
+        (self.state / "pending.json").unlink()
+        with patch.object(publisher, "publish_tick"):
+            self.assertEqual(self.cli("--publish"), 0)
+        self.assertFalse((self.state / "SOFT_ALERT").exists())
+
+    def test_low_stock_marker_clears_at_seven_eligible_posts(self):
+        publisher.stock_flag(self.state, 6)
+        self.assertEqual(json.loads((self.state / "low_queue").read_text()), {"eligible": 6, "target": 7})
+        publisher.stock_flag(self.state, 7)
+        self.assertFalse((self.state / "low_queue").exists())
+
+    def test_cutover_rechecked_and_refused_before_push(self):
+        reviewed(self.queue, "checked-post")
+        self.order("checked-post")
+        self.args.dry_run = False
+        self.cutover.side_effect = [None, publisher.RetryError("legacy re-enabled")]
+        real_gates = publisher.run_gates
+        with (patch.object(publisher, "fetch_main"), patch.object(publisher, "git", wraps=publisher.git) as git,
+              patch.object(publisher, "run_gates", side_effect=lambda work, full: real_gates(work, full=False))):
+            with self.assertRaisesRegex(publisher.RetryError, "legacy re-enabled"):
+                self.tick()
+        self.assertEqual(self.cutover.call_count, 2)
+        self.assertFalse(any("push" in args for args, _ in git.call_args_list))
+        self.assertEqual(json.loads((self.state / "pending.json").read_text()), {})
+
+    def test_late_peer_slot_or_date_change_stops_before_push(self):
+        reviewed(self.queue, "checked-post")
+        self.order("checked-post")
+        self.args.dry_run = False
+        real_gates = publisher.run_gates
+        for change in ("peer", "date"):
+            with self.subTest(change=change):
+                self.peer.write_text('{"day":"2026-12-02","slot":"12:00"}')
+
+                def gates(work, full):
+                    real_gates(work, full=False)
+                    if change == "peer":
+                        self.peer.write_text('{"day":"2026-12-02","slot":"17:45"}')
+
+                times = iter([WHEN, WHEN + dt.timedelta(days=1) if change == "date" else WHEN, WHEN])
+                with (patch.object(publisher, "fetch_main"), patch.object(publisher, "git", wraps=publisher.git) as git,
+                      patch.object(publisher, "run_gates", side_effect=gates)):
+                    with self.assertRaises(publisher.RetryError):
+                        self.tick(now=lambda: next(times))
+                self.assertFalse(any("push" in args for args, _ in git.call_args_list))
+                self.assertEqual(json.loads((self.state / "pending.json").read_text()), {})
+
+    def test_missing_writer_approval_stops_before_build_or_push(self):
+        reviewed(self.queue, "checked-post")
+        self.order("checked-post")
+        self.args.dry_run = False
+        (self.state / "writer.json").unlink()
+        with patch.object(publisher, "fetch_main"), patch.object(publisher, "run_gates") as gates:
+            with self.assertRaisesRegex(publisher.RetryError, "single-writer"):
+                self.tick()
+        gates.assert_not_called()
+        self.cutover.assert_not_called()
+
+    def test_snapshot_build_only_gets_final_public_source_fields(self):
+        folder = reviewed(self.queue, "checked-post")
+        file = folder / publisher.LANG_FILES["tr"]
+        file.write_text(file.read_text().replace("draft: true", "draft: true\nreview_hash: private\n# evidence"))
+        scratch = self.state / "scratch"
+        work = self.state / "work"
+        sources = publisher.copy_reviewed_post(self.queue, scratch, work, "checked-post", WHEN.date())
+        publisher.publish_post.publish(work, "checked-post", WHEN)
+        self.assertEqual(len(sources), len(publisher.LANG_FILES))
+        self.assertFalse((work / "posts/checked-post/iris-review.json").exists())
+        final = (work / "posts/checked-post" / publisher.LANG_FILES["tr"]).read_text()
+        self.assertNotIn("review_hash", final)
+        self.assertNotIn("draft: true", final)
+        self.assertNotIn("# evidence", final)
+        self.assertIn("copy_review: iris", final)
+        self.assertIn("published: 2026-12-02T17:50:00+09:00", final)
 
     def test_repository_inside_queue_refused_before_start(self):
         with contextlib.redirect_stderr(io.StringIO()), patch.object(publisher, "publish_tick") as tick:
@@ -162,9 +278,82 @@ class SlotTest(unittest.TestCase):
         self.assertFalse(publisher.auto_publish.in_push_blocked(slot))
         self.assertNotIn(publisher.next_tick(minute), blocked)
         self.assertNotEqual(publisher.next_tick(minute) // 60, 16)
-        for hour, minute in [(13, 20), (15, 10), (16, 15), (18, 0)]:
+        for hour, minute in [(13, 20), (15, 10), (16, 15), (17, 55), (18, 0)]:
             when = WHEN.replace(hour=hour, minute=minute)
             self.assertFalse(publisher.can_publish(when, 12 * 60, {16}, blocked))
+        self.assertTrue(publisher.can_publish(WHEN.replace(minute=54), 12 * 60, set(), set()))
+
+    def test_current_peer_slot_reserves_its_tick_and_stale_peer_is_unavailable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            peer = state / "peer.json"
+            publisher.write_json(state / "reservations.json", ["2026-12-02T15:14:00+09:00"])
+            publisher.write_json(peer, {"day": "2026-12-02", "slot": "17:45"})
+            publisher.write_json(state / "pawstcard-day.json", {"day": str(WHEN.date()), "no_publish": True})
+            self.assertEqual(publisher.peer_reservations(state, peer, WHEN),
+                             {910, 915, 920, 1060, 1065, 1070})
+            with self.assertRaisesRegex(publisher.RetryError, "today's ipe.rest"):
+                publisher.peer_reservations(state, peer, WHEN + dt.timedelta(days=1))
+
+    def test_pawstcard_floor_keeps_later_ticks_blocked_until_confirmed_published(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            day = str(WHEN.date())
+            path = state / "pawstcard-day.json"
+            self.assertIn(16 * 60 + 5, publisher.pawstcard_ticks(state, WHEN))
+            publisher.write_json(path, {"day": day, "floor": "12:00"})
+            self.assertIsNone(publisher.slot_for(WHEN.date(), set(), publisher.pawstcard_ticks(state, WHEN)))
+            publisher.write_json(path, {"day": day, "floor": "16:05"})
+            blocked = publisher.pawstcard_ticks(state, WHEN)
+            self.assertNotIn(15 * 60 + 55, blocked)
+            self.assertIn(17 * 60 + 50, blocked)
+            publisher.write_json(path, {"day": day, "published": f"{day}T16:05:00+09:00"})
+            self.assertEqual(publisher.pawstcard_ticks(state, WHEN), {960, 965, 970})
+            self.assertIn(17 * 60 + 50, publisher.pawstcard_ticks(state, WHEN + dt.timedelta(days=1)))
+
+    def test_reservation_added_after_plan_replaces_slot_and_persists_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            when = WHEN.replace(hour=12, minute=0)
+            publisher.write_json(state / "slot.json", {"day": str(when.date()), "minute": 910})
+            reserved = {905, 910, 915}
+            minute = publisher.daily_slot(state, when, set(), reserved, dry_run=True)
+            self.assertEqual(json.loads((state / "slot.json").read_text())["minute"], 910)
+            self.assertEqual(publisher.daily_slot(state, when, set(), reserved, dry_run=False), minute)
+            self.assertEqual(json.loads((state / "slot.json").read_text())["minute"], minute)
+            self.assertNotIn(publisher.next_tick(minute), reserved)
+            held = set(range(12 * 60, publisher.LAST_SLOT + 1, publisher.TICK))
+            self.assertIsNone(publisher.daily_slot(state, when, set(), held, dry_run=True))
+            self.assertTrue((state / "slot.json").exists())
+            self.assertIsNone(publisher.daily_slot(state, when, set(), held, dry_run=False))
+            self.assertFalse((state / "slot.json").exists())
+
+
+class CutoverTest(unittest.TestCase):
+    def test_active_wrong_and_unfinished_workflows_fail_closed(self):
+        workflow = {"id": publisher.LEGACY_WORKFLOW, "path": publisher.LEGACY_PATH, "state": "disabled_manually"}
+        reads = []
+
+        def api(gh, endpoint):
+            if "/runs?" not in endpoint:
+                return workflow
+            reads.append(endpoint)
+            return {"total_count": unfinished if "status=waiting" in endpoint else 0, "workflow_runs": []}
+
+        with (patch.object(publisher, "git", return_value=SimpleNamespace(stdout="https://github.com/blessu76/draft-rest.git\n")) as git,
+              patch.object(publisher, "github_json", side_effect=api)):
+            unfinished = 0
+            publisher.verify_cutover(Path("/synthetic"), "gh")
+            self.assertEqual(len(reads), len(publisher.ACTIVE_RUNS))
+            unfinished = 1
+            with self.assertRaisesRegex(publisher.RetryError, "unfinished runs"):
+                publisher.verify_cutover(Path("/synthetic"), "gh")
+            workflow["state"] = "active"
+            with self.assertRaisesRegex(publisher.RetryError, "disabled manually"):
+                publisher.verify_cutover(Path("/synthetic"), "gh")
+            git.return_value.stdout += "ssh://another-host/public-repo\n"
+            with self.assertRaisesRegex(publisher.GateError, "origin fetch and push"):
+                publisher.verify_cutover(Path("/synthetic"), "gh")
 
 
 class LiveCheckTest(unittest.TestCase):

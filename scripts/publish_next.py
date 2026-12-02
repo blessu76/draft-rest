@@ -2,9 +2,9 @@
 """Publish one reviewed draft journal article per KST day from an external queue.
 
 Queue layout: <queue>/posts/<slug>/{ko.md,en.md,translations/*.md,iris-review.json}.
-Dry-run uses the existing origin/main snapshot and a scratch checkout. Live mode
-refreshes origin/main, validates and builds in scratch, and pushes normally to main.
-Enable live mode only after the scheduled and manual legacy publisher is disabled.
+Dry-run uses the existing origin/main snapshot and a scratch checkout. Use
+--verify-cutover to also read the legacy workflow state without modifying it.
+Live mode requires writer.json, a disabled legacy workflow and no unfinished runs.
 """
 import argparse
 import concurrent.futures
@@ -44,6 +44,13 @@ LANG_FILES = {
     for code in build_site.BLOG_CODES
 }
 EVIDENCE = Path("iris-review.json")
+REPOSITORY = "blessu76/draft-rest"
+LEGACY_WORKFLOW = 423154484
+LEGACY_PATH = ".github/workflows/publish-scheduled.yml"
+WRITER = {"writer": "rest.ipe.draft-publish", "public_source_markdown": True}
+ACTIVE_RUNS = ("queued", "in_progress", "requested", "waiting", "pending")
+PUBLIC_FIELDS = frozenset((*build_site.REQUIRED, "updated", "keywords", "about", "section",
+                           "copy_review", "copy_review_date"))
 
 
 class GateError(Exception):
@@ -102,21 +109,71 @@ def blocked_ticks(reservations, day):
     return blocked
 
 
-def slot_for(day, previous_hours, reserved):
-    def eligible(minute):
-        tick = next_tick(minute)
-        return (tick not in reserved and tick // 60 not in previous_hours
-                and not any(start <= minute < end or start <= tick < end
-                            for start, end in auto_publish.PUSH_BLOCKED))
+def peer_clock(clock):
+    if not isinstance(clock, str) or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", clock):
+        raise GateError("invalid peer slot HH:MM")
+    hour, minute = map(int, clock.split(":"))
+    return 60 * hour + minute
 
-    pool = [minute for minute in pick_publish_time.candidates(previous_hours)
-            if minute <= LAST_SLOT and eligible(minute)]
+
+def pawstcard_ticks(state, when):
+    # Pawstcard's timestamp is a floor. An overdue post can claim any later tick
+    # until it publishes, so a floor cannot be treated as an exact reservation.
+    hold_all = set(range(12 * 60, LAST_SLOT + 1, TICK))
+    status = load_json(state / "pawstcard-day.json", {})
+    if not isinstance(status, dict):
+        raise GateError("invalid Pawstcard day record")
+    day = when.date()
+    if status.get("day") != day.isoformat():
+        return hold_all
+    if set(status) == {"day", "published"} and isinstance(status["published"], str):
+        published = auto_publish.parse_aware(status["published"], "Pawstcard publication")
+        if published.date() != day or published > when + dt.timedelta(seconds=59):
+            raise GateError("Pawstcard publication must be an actual time for today")
+        return blocked_ticks([status["published"]], day)
+    if set(status) == {"day", "floor"}:
+        first_tick = peer_clock(status["floor"]) // TICK * TICK
+        return {tick for tick in hold_all if tick >= first_tick - TICK}
+    if set(status) == {"day", "no_publish"} and status["no_publish"] is True:
+        return set()
+    raise GateError("Pawstcard day needs published, floor, or confirmed no_publish")
+
+
+def peer_reservations(state, peer_slot, when):
+    day = when.date()
+    reservations = load_json(state / "reservations.json", None)
+    if reservations is None:
+        raise RetryError("waiting for reservations.json")
+    reserved = blocked_ticks(reservations, day)
+    peer = load_json(peer_slot, None)
+    if peer is None:
+        raise RetryError("waiting for the ipe.rest daily slot")
+    if not isinstance(peer, dict) or not isinstance(peer.get("day"), str):
+        raise GateError("invalid ipe.rest daily slot record")
+    if dt.date.fromisoformat(peer["day"]) != day:
+        raise RetryError("waiting for today's ipe.rest daily slot")
+    clock = peer.get("slot")
+    peer_clock(clock)
+    return reserved | blocked_ticks([f"{day}T{clock}:00+09:00"], day) | pawstcard_ticks(state, when)
+
+
+def available(minute, previous_hours, reserved):
+    return (12 * 60 <= minute <= LAST_SLOT and minute not in reserved
+            and minute // 60 not in previous_hours
+            and not any(start <= minute < end for start, end in auto_publish.PUSH_BLOCKED))
+
+
+def slot_for(day, previous_hours, reserved, not_before=None):
+    pool = [minute for minute in pick_publish_time.candidates(previous_hours, not_before)
+            if available(minute, previous_hours, reserved)
+            and available(next_tick(minute), previous_hours, reserved)]
     if not pool:
         return None
     return random.Random("draft:" + day.isoformat()).choice(pool)
 
 
-def daily_slot(state, day, previous_hours, reserved, dry_run):
+def daily_slot(state, when, previous_hours, reserved, dry_run):
+    day = when.date()
     path = state / "slot.json"
     saved = load_json(path, {})
     if not isinstance(saved, dict):
@@ -125,17 +182,61 @@ def daily_slot(state, day, previous_hours, reserved, dry_run):
         minute = saved.get("minute")
         if type(minute) is not int or not 12 * 60 <= minute <= LAST_SLOT:
             raise GateError("invalid saved slot minute")
-        return minute
-    minute = slot_for(day, previous_hours, reserved)
-    if minute is not None and not dry_run:
-        write_json(path, {"day": day.isoformat(), "minute": minute})
+        if available(minute, previous_hours, reserved) and available(next_tick(minute), previous_hours, reserved):
+            return minute
+    minute = slot_for(day, previous_hours, reserved, auto_publish.minute_of_day(when))
+    if not dry_run:
+        if minute is not None:
+            write_json(path, {"day": day.isoformat(), "minute": minute})
+        elif saved.get("day") == day.isoformat():
+            path.unlink(missing_ok=True)
     return minute
 
 
 def can_publish(when, slot, previous_hours, reserved):
     minute = auto_publish.minute_of_day(when)
-    return (slot is not None and minute >= slot and auto_publish.in_slot_window(when)
-            and minute // 60 not in previous_hours and minute // TICK * TICK not in reserved)
+    return (slot is not None and slot <= minute <= LAST_SLOT
+            and available(minute // TICK * TICK, previous_hours, reserved))
+
+
+def writer_approved(state):
+    approval = state / "writer.json"
+    if approval.is_symlink() or load_json(approval, {}) != WRITER:
+        raise RetryError("waiting for local single-writer and public source approval (writer.json)")
+
+
+def github_json(gh, endpoint):
+    try:
+        run = subprocess.run([gh, "api", "--hostname", "github.com", endpoint],
+                             capture_output=True, text=True, timeout=12,
+                             env=dict(os.environ, GH_PROMPT_DISABLED="1"))
+        if run.returncode == 0:
+            data = json.loads(run.stdout)
+            if isinstance(data, dict):
+                return data
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+    raise RetryError("GitHub Actions state could not be verified")
+
+
+def verify_cutover(repo, gh):
+    urls = {f"https://github.com/{REPOSITORY}{suffix}" for suffix in ("", ".git")}
+    urls.update(f"{prefix}{REPOSITORY}{suffix}"
+                for prefix in ("git@github.com:", "ssh://git@github.com/") for suffix in ("", ".git"))
+    for options in ((), ("--push",)):
+        configured = git(repo, "remote", "get-url", "--all", *options, "origin").stdout.splitlines()
+        if len(configured) != 1 or configured[0] not in urls:
+            raise GateError("origin fetch and push must target the draft production repository")
+    endpoint = f"repos/{REPOSITORY}/actions/workflows/{LEGACY_WORKFLOW}"
+    workflow = github_json(gh, endpoint)
+    if (workflow.get("id") != LEGACY_WORKFLOW or workflow.get("path") != LEGACY_PATH
+            or workflow.get("state") != "disabled_manually"):
+        raise RetryError("legacy scheduled/manual workflow must be disabled manually")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(ACTIVE_RUNS)) as pool:
+        runs = list(pool.map(lambda status: github_json(gh, f"{endpoint}/runs?status={status}&per_page=1"), ACTIVE_RUNS))
+    if any(type(run.get("total_count")) is not int or run["total_count"] != 0
+           or run.get("workflow_runs") != [] for run in runs):
+        raise RetryError("legacy workflow still has unfinished runs or its run state is unavailable")
 
 
 def fetch_main(repo):
@@ -167,31 +268,62 @@ def queue_problem(queue, slug, day):
             return "%s needs a valid Iris review date and mark" % lang
     if (folder / EVIDENCE).is_symlink():
         return "symlinked Iris evidence"
-    problems = auto_publish.sidecar_evidence(queue, slug) or check_queue.check_post(folder)
+    problems = auto_publish.sidecar_evidence(queue, slug)
+    if problems:
+        return problems[0]
+    proof = load_json(folder / EVIDENCE, {})
+    date = proof.get("date") if isinstance(proof, dict) else None
+    if (not isinstance(date, str) or not auto_publish.DATE_RE.fullmatch(date)
+            or dt.date.fromisoformat(date) > day):
+        return "Iris evidence needs a valid review date"
+    problems = check_queue.check_post(folder)
     return problems[0] if problems else None
 
 
-def eligible_items(queue, work, day):
+def queue_order(state):
+    order = load_json(state / "queue-order.json", None)
+    if order is None:
+        raise RetryError("waiting for explicit queue-order.json")
+    if (not isinstance(order, list) or any(not isinstance(slug, str) or not SLUG.fullmatch(slug)
+                                           for slug in order) or len(set(order)) != len(order)):
+        raise GateError("queue-order.json must be an ordered array of unique post slugs")
+    return order
+
+
+def eligible_items(queue, work, day, order, published):
     base = queue / "posts"
     if not base.is_dir() or base.is_symlink():
         raise GateError("external queue needs a regular posts/ directory")
-    ready, rejected = [], []
-    for folder in sorted(base.iterdir()):
-        slug = folder.name
-        if slug.startswith(".") or not folder.is_dir():
-            continue
-        if (work / "posts" / slug).exists():
+    results = {}
+    for slug in order:
+        if slug in published:
             continue
         try:
-            problem = queue_problem(queue, slug, day) if SLUG.fullmatch(slug) else "invalid slug"
+            destination = work / "posts" / slug
+            problem = ("origin/main already contains an unpublished path" if destination.exists() or destination.is_symlink()
+                       else queue_problem(queue, slug, day))
         except (OSError, ValueError) as ex:
             problem = str(ex)
         if problem:
-            rejected.append(slug)
             print("REJECTED %s: %s" % (slug, problem), flush=True)
-        else:
-            ready.append(slug)
-    return ready, rejected
+        results[slug] = problem
+    return results
+
+
+def public_source(text):
+    head, _, body = text[4:].partition("\n---")
+    fields = {}
+    for line in head.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        key, _, value = line.partition(":")
+        key = key.strip().lower()
+        if key not in PUBLIC_FIELDS and key != "draft":
+            continue
+        if key in fields:
+            raise GateError("duplicate public manuscript field: " + key)
+        fields[key] = value
+    return "---\n" + "\n".join(f"{key}:{value}" for key, value in fields.items()) + "\n---" + body
 
 
 def copy_reviewed_post(queue, snapshot, work, slug, day):
@@ -205,7 +337,18 @@ def copy_reviewed_post(queue, snapshot, work, slug, day):
     problem = queue_problem(snapshot, slug, day)
     if problem:
         raise GateError("G1/G2 snapshot: " + problem)
-    auto_publish.copy_post(snapshot, work, slug)
+    for rel in files:
+        target = work / relative / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        text = (copied / rel).read_text(encoding="utf-8")
+        target.write_text(public_source(text), encoding="utf-8")
+    # Look for the exact private proof digests as well as the sidecar path.
+    proof = load_json(copied / EVIDENCE, {})
+    hashes = [proof[lang + "_sha256"].lower() for lang in ("en", "ko")]
+    for rel in files:
+        text = (work / relative / rel).read_text(encoding="utf-8").lower()
+        if EVIDENCE.name in text or any(digest in text for digest in hashes):
+            raise GateError("private review evidence found in prospective public Markdown")
     return {(relative / rel).as_posix() for rel in files}
 
 
@@ -294,6 +437,9 @@ def reconcile(repo, base, receipts, verify):
 
 
 def publish_tick(args, state, now=auto_publish.now_kst, verify=live_check):
+    if args.dry_run and args.verify_cutover:
+        verify_cutover(args.repo, args.gh)
+        print("CUTOVER OK legacy workflow disabled and drained", flush=True)
     if not args.dry_run:
         fetch_main(args.repo)
     sha = git(args.repo, "rev-parse", "--verify", MAIN + "^{commit}").stdout.strip()
@@ -303,8 +449,6 @@ def publish_tick(args, state, now=auto_publish.now_kst, verify=live_check):
         write_json(receipts, pending)
     when = now()
     day = when.date()
-    reservations = load_json(state / "reservations.json", [])
-    reserved = blocked_ticks(reservations, day)
     with tempfile.TemporaryDirectory(prefix="draft-publish-") as scratch:
         scratch = Path(scratch)
         work = scratch / "checkout"
@@ -313,27 +457,41 @@ def publish_tick(args, state, now=auto_publish.now_kst, verify=live_check):
         if errors:
             raise GateError("origin/main has invalid journal posts: " + errors[0])
         today_done = any(build_site.when_key(post["date"])[0] == day for post in posts)
+        published = {post["slug"] for post in posts}
         previous_hours = pick_publish_time.hours_on(work, day - dt.timedelta(days=1))
-        slot = daily_slot(state, day, previous_hours, reserved, args.dry_run)
-        ready, rejected = eligible_items(args.queue, work, day)
+        order = queue_order(state)
+        candidates = eligible_items(args.queue, work, day, order, published)
+        stock = sum(problem is None for problem in candidates.values())
+        if not args.dry_run:
+            stock_flag(state, stock)
+            if today_done:
+                print("SKIP already published today", flush=True)
+                return
+        reserved = peer_reservations(state, args.peer_slot, when)
+        slot = daily_slot(state, when, previous_hours, reserved, args.dry_run)
         print("MAIN %s | slot %s | eligible %d/%d" %
               (sha, "%02d:%02d KST" % divmod(slot, 60) if slot is not None else "unavailable",
-               len(ready), STOCK_TARGET), flush=True)
-        if not args.dry_run:
-            stock_flag(state, len(ready))
+               stock, STOCK_TARGET), flush=True)
         due = can_publish(when, slot, previous_hours, reserved)
-        if not ready or (not args.dry_run and (today_done or not due)):
-            if not ready and rejected and (due or args.dry_run) and not today_done:
-                raise GateError("no candidate passes the external queue and Iris gates")
-            print("SKIP " + ("already published today" if today_done else "waiting for a slot or eligible post"))
+        if slot is None and candidates and not args.dry_run and auto_publish.minute_of_day(when) <= LAST_SLOT:
+            raise RetryError("no safe slot remains; check peer reservations and Pawstcard day clearance")
+        if not candidates or (not args.dry_run and not due):
+            print("SKIP waiting for a slot or explicitly queued post", flush=True)
             return
-        slug = ready[0]
+        slug, problem = next(iter(candidates.items()))
+        if problem:
+            raise GateError(f"first queued post {slug} fails the external queue and Iris gates: {problem}")
         if args.dry_run and (today_done or not due):
             print("DRY_RUN live mode would wait for the next eligible tick", flush=True)
+        if not args.dry_run:
+            writer_approved(state)
+            verify_cutover(args.repo, args.gh)
         manuscripts = copy_reviewed_post(args.queue, scratch / "snapshot", work, slug, day)
         publish_post.publish(work, slug, when)
         run_gates(work, full=True)
         stamp_time = now()
+        if not args.dry_run and stamp_time.date() != day:
+            raise RetryError("day changed during publication checks")
         if not args.dry_run and stamp_time != when:
             stamp_published.stamp(work, slug, stamp_time)
             run_gates(work, full=False)
@@ -356,19 +514,40 @@ def publish_tick(args, state, now=auto_publish.now_kst, verify=live_check):
             raise GateError("G7 commit paths differ from the permitted publication changes")
         push_url = git(args.repo, "remote", "get-url", "--push", "origin").stdout.strip()
         git(work, "remote", "set-url", "--push", "origin", push_url)
+        fetch_main(args.repo)
+        tip = git(args.repo, "rev-parse", "--verify", MAIN + "^{commit}").stdout.strip()
+        if tip != sha:
+            raise RetryError("origin/main changed during preparation; next tick will rebuild")
+        verify_cutover(args.repo, args.gh)
+        writer_approved(state)
+        current_order = [item for item in queue_order(state) if item not in published]
+        if current_order[:1] != [slug]:
+            raise RetryError("first approved queue candidate changed during preparation")
+        source = args.queue / "posts" / slug
+        snapshot = scratch / "snapshot" / "posts" / slug
+        try:
+            unchanged = all((source / rel).read_bytes() == (snapshot / rel).read_bytes()
+                            for rel in (*LANG_FILES.values(), EVIDENCE))
+        except OSError:
+            unchanged = False
+        if not unchanged:
+            raise RetryError("approved queue files changed during preparation")
+        current_time = now()
+        if current_time.date() != day:
+            raise RetryError("day changed before push")
+        reserved = peer_reservations(state, args.peer_slot, current_time)
+        if (not can_publish(current_time, slot, previous_hours, reserved)
+                or not available(next_tick(slot), previous_hours, reserved)
+                or not dt.timedelta() <= current_time - stamp_time <= dt.timedelta(minutes=5)):
+            raise RetryError("G8 push time outside the allowed slot or publication stamp too old")
         pending[slug] = commit
         write_json(receipts, pending)
-        current_time = now()
-        reserved = blocked_ticks(load_json(state / "reservations.json", []), day)
-        if (current_time.date() != day or not can_publish(current_time, slot, previous_hours, reserved)
-                or current_time - stamp_time > dt.timedelta(minutes=5)):
-            raise RetryError("G8 push time outside the allowed slot or publication stamp too old")
         try:
             git(work, "push", "--quiet", "origin", "HEAD:refs/heads/main")
         except (GateError, subprocess.TimeoutExpired, OSError) as ex:
             raise RetryError("push not confirmed; next tick will reconcile origin/main") from ex
         print("PUSHED %s %s; waiting for Pages" % (slug, commit), flush=True)
-        stock_flag(state, len(ready) - 1)
+        stock_flag(state, stock - 1)
 
 
 def stock_flag(state, count):
@@ -389,13 +568,17 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--publish", action="store_true")
+    parser.add_argument("--verify-cutover", action="store_true", help="also check GitHub Actions during dry-run")
+    parser.add_argument("--gh", default="gh", help="GitHub CLI executable")
     parser.add_argument("--queue", type=Path, default=Path.home() / ".ipe/queue/draft")
     parser.add_argument("--state-dir", type=Path, default=Path.home() / ".ipe/draft-publish")
     parser.add_argument("--repo", type=Path, help="dedicated clone (default: <state-dir>/repo)")
+    parser.add_argument("--peer-slot", type=Path, default=Path.home() / ".ipe/ipe-rest-publish/daily-slot.json")
     args = parser.parse_args(argv)
     state = args.state_dir.expanduser().resolve()
     args.queue = args.queue.expanduser().resolve()
     args.repo = (args.repo or state / "repo").expanduser().resolve()
+    args.peer_slot = args.peer_slot.expanduser().resolve()
     if (paths_overlap(args.queue, args.repo) or paths_overlap(args.queue, state)
             or state == args.repo or args.repo in state.parents):
         parser.error("queue and state must be outside the checkout and separate from each other")
@@ -412,14 +595,22 @@ def main(argv=None):
             except BlockingIOError:
                 print("SKIP another publisher holds the lock")
                 return 0
+            failed = state / "FAILED"
+            if failed.exists() or failed.is_symlink():
+                print("SKIP FAILED latch present; operator review required", file=sys.stderr)
+                return 1
             try:
                 publish_tick(args, state)
             except RetryError as ex:
                 print("SOFT_ALERT %s" % ex, flush=True)
-                write_json(state / "SOFT_ALERT", {"reason": str(ex)})
+                warning = {"reason": str(ex)}
+                pending = load_json(state / "pending.json", {})
+                if pending:
+                    warning["pending"] = pending
+                write_json(state / "SOFT_ALERT", warning)
                 return 0
             except (GateError, OSError, ValueError, SystemExit, subprocess.TimeoutExpired, build_site.BuildError) as ex:
-                write_json(state / "FAILED", {"reason": str(ex)})
+                write_json(failed, {"reason": str(ex)})
                 raise GateError(str(ex)) from ex
             pending = load_json(state / "pending.json", {})
             if pending:
@@ -427,9 +618,8 @@ def main(argv=None):
                 print("SOFT_ALERT awaiting Pages verification: " + ", ".join(sorted(pending)), flush=True)
             else:
                 (state / "SOFT_ALERT").unlink(missing_ok=True)
-            (state / "FAILED").unlink(missing_ok=True)
             return 0
-    except (GateError, OSError, ValueError, SystemExit, subprocess.TimeoutExpired, build_site.BuildError) as ex:
+    except (GateError, RetryError, OSError, ValueError, SystemExit, subprocess.TimeoutExpired, build_site.BuildError) as ex:
         print("FAILED %s" % ex, file=sys.stderr)
         return 1
 
