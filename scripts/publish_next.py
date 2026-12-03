@@ -5,10 +5,13 @@ Queue layout: <queue>/posts/<slug>/{ko.md,en.md,translations/*.md,iris-review.js
 Dry-run uses the existing origin/main snapshot and a scratch checkout. Use
 --verify-cutover to also read the legacy workflow state without modifying it.
 Live mode requires writer.json, a disabled legacy workflow and no unfinished runs.
+Peer schedules come from today's ipe.rest slot and the idle/Pawstcard host publishers.
 """
 import argparse
 import concurrent.futures
+import contextlib
 import datetime as dt
+import errno
 import fcntl
 import json
 import os
@@ -18,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -28,6 +32,7 @@ import auto_publish  # noqa: E402
 import build_site  # noqa: E402
 import check_queue  # noqa: E402
 import pick_publish_time  # noqa: E402
+import publish_peers  # noqa: E402
 import publish_post  # noqa: E402
 import stage_site  # noqa: E402
 import stamp_published  # noqa: E402
@@ -96,65 +101,40 @@ def next_tick(minute):
     return ((minute + TICK - 1) // TICK) * TICK
 
 
-def blocked_ticks(reservations, day):
-    if not isinstance(reservations, list) or any(not isinstance(item, str) for item in reservations):
-        raise GateError("reservations.json must be a list of ISO timestamps with offsets")
-    blocked = set()
-    for reservation in reservations:
-        when = auto_publish.parse_aware(reservation, "reservation")
-        if when.date() == day:
-            minute = auto_publish.minute_of_day(when) + bool(when.second or when.microsecond)
-            tick = next_tick(minute)
-            blocked.update((tick - TICK, tick, tick + TICK))
-    return blocked
+def peer_reservations(args, when):
+    try:
+        return publish_peers.reservations(args.peer_root, args.peer_slot, args.pawstcard_queue, when)
+    except publish_peers.PeerUnavailable as ex:
+        raise RetryError(str(ex)) from None
 
 
-def peer_clock(clock):
-    if not isinstance(clock, str) or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", clock):
-        raise GateError("invalid peer slot HH:MM")
-    hour, minute = map(int, clock.split(":"))
-    return 60 * hour + minute
+def remove_scratch(scratch):
+    for attempt in range(4):
+        try:
+            shutil.rmtree(scratch)
+            return
+        except OSError as ex:
+            if ex.errno == errno.ENOENT and not scratch.exists():
+                return
+            if ex.errno not in (errno.ENOENT, errno.ENOTEMPTY) or attempt == 3:
+                raise
+        time.sleep(0.05 * (attempt + 1))
 
 
-def pawstcard_ticks(state, when):
-    # Pawstcard's timestamp is a floor. An overdue post can claim any later tick
-    # until it publishes, so a floor cannot be treated as an exact reservation.
-    hold_all = set(range(12 * 60, LAST_SLOT + 1, TICK))
-    status = load_json(state / "pawstcard-day.json", {})
-    if not isinstance(status, dict):
-        raise GateError("invalid Pawstcard day record")
-    day = when.date()
-    if status.get("day") != day.isoformat():
-        return hold_all
-    if set(status) == {"day", "published"} and isinstance(status["published"], str):
-        published = auto_publish.parse_aware(status["published"], "Pawstcard publication")
-        if published.date() != day or published > when + dt.timedelta(seconds=59):
-            raise GateError("Pawstcard publication must be an actual time for today")
-        return blocked_ticks([status["published"]], day)
-    if set(status) == {"day", "floor"}:
-        first_tick = peer_clock(status["floor"]) // TICK * TICK
-        return {tick for tick in hold_all if tick >= first_tick - TICK}
-    if set(status) == {"day", "no_publish"} and status["no_publish"] is True:
-        return set()
-    raise GateError("Pawstcard day needs published, floor, or confirmed no_publish")
-
-
-def peer_reservations(state, peer_slot, when):
-    day = when.date()
-    reservations = load_json(state / "reservations.json", None)
-    if reservations is None:
-        raise RetryError("waiting for reservations.json")
-    reserved = blocked_ticks(reservations, day)
-    peer = load_json(peer_slot, None)
-    if peer is None:
-        raise RetryError("waiting for the ipe.rest daily slot")
-    if not isinstance(peer, dict) or not isinstance(peer.get("day"), str):
-        raise GateError("invalid ipe.rest daily slot record")
-    if dt.date.fromisoformat(peer["day"]) != day:
-        raise RetryError("waiting for today's ipe.rest daily slot")
-    clock = peer.get("slot")
-    peer_clock(clock)
-    return reserved | blocked_ticks([f"{day}T{clock}:00+09:00"], day) | pawstcard_ticks(state, when)
+@contextlib.contextmanager
+def private_scratch(parent):
+    scratch = Path(tempfile.mkdtemp(prefix=".draft-publish-", dir=parent))
+    try:
+        yield scratch
+    finally:
+        original_error = sys.exc_info()[0]
+        try:
+            remove_scratch(scratch)
+        except OSError:
+            message = "could not remove private publication scratch"
+            if original_error is None:
+                raise GateError(message) from None
+            print("WARNING " + message, file=sys.stderr, flush=True)
 
 
 def available(minute, previous_hours, reserved):
@@ -449,8 +429,7 @@ def publish_tick(args, state, now=auto_publish.now_kst, verify=live_check):
         write_json(receipts, pending)
     when = now()
     day = when.date()
-    with tempfile.TemporaryDirectory(prefix="draft-publish-") as scratch:
-        scratch = Path(scratch)
+    with private_scratch(state if state.is_dir() else args.repo.parent) as scratch:
         work = scratch / "checkout"
         make_checkout(args.repo, work, sha)
         posts, errors = build_site.load_posts(work)
@@ -467,14 +446,24 @@ def publish_tick(args, state, now=auto_publish.now_kst, verify=live_check):
             if today_done:
                 print("SKIP already published today", flush=True)
                 return
-        reserved = peer_reservations(state, args.peer_slot, when)
-        slot = daily_slot(state, when, previous_hours, reserved, args.dry_run)
+        try:
+            reserved = peer_reservations(args, when)
+        except RetryError as ex:
+            reserved = set(range(12 * 60, LAST_SLOT + 1))
+            daily_slot(state, when, previous_hours, reserved, args.dry_run)
+            if not args.dry_run:
+                raise
+            print("DRY_RUN peer schedule unavailable: " + str(ex), flush=True)
+        selection_time = when if args.dry_run else now()
+        if selection_time.date() != day:
+            raise RetryError("day changed during peer verification")
+        slot = daily_slot(state, selection_time, previous_hours, reserved, args.dry_run)
         print("MAIN %s | slot %s | eligible %d/%d" %
               (sha, "%02d:%02d KST" % divmod(slot, 60) if slot is not None else "unavailable",
                stock, STOCK_TARGET), flush=True)
-        due = can_publish(when, slot, previous_hours, reserved)
-        if slot is None and candidates and not args.dry_run and auto_publish.minute_of_day(when) <= LAST_SLOT:
-            raise RetryError("no safe slot remains; check peer reservations and Pawstcard day clearance")
+        due = can_publish(selection_time, slot, previous_hours, reserved)
+        if slot is None and candidates and not args.dry_run and auto_publish.minute_of_day(selection_time) <= LAST_SLOT:
+            raise RetryError("no safe slot remains under the current peer schedules")
         if not candidates or (not args.dry_run and not due):
             print("SKIP waiting for a slot or explicitly queued post", flush=True)
             return
@@ -535,7 +524,10 @@ def publish_tick(args, state, now=auto_publish.now_kst, verify=live_check):
         current_time = now()
         if current_time.date() != day:
             raise RetryError("day changed before push")
-        reserved = peer_reservations(state, args.peer_slot, current_time)
+        reserved = peer_reservations(args, current_time)
+        current_time = now()
+        if current_time.date() != day:
+            raise RetryError("day changed during the final peer verification")
         if (not can_publish(current_time, slot, previous_hours, reserved)
                 or not available(next_tick(slot), previous_hours, reserved)
                 or not dt.timedelta() <= current_time - stamp_time <= dt.timedelta(minutes=5)):
@@ -578,7 +570,9 @@ def main(argv=None):
     state = args.state_dir.expanduser().resolve()
     args.queue = args.queue.expanduser().resolve()
     args.repo = (args.repo or state / "repo").expanduser().resolve()
-    args.peer_slot = args.peer_slot.expanduser().resolve()
+    args.peer_slot = args.peer_slot.expanduser().absolute()
+    args.peer_root = Path.home() / ".ipe"
+    args.pawstcard_queue = Path.home() / "pawstcard-journal-queue"
     if (paths_overlap(args.queue, args.repo) or paths_overlap(args.queue, state)
             or state == args.repo or args.repo in state.parents):
         parser.error("queue and state must be outside the checkout and separate from each other")

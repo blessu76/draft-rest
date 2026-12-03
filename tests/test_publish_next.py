@@ -1,5 +1,6 @@
 import contextlib
 import datetime as dt
+import errno
 import fcntl
 import hashlib
 import io
@@ -52,9 +53,11 @@ class ExternalPublishTest(unittest.TestCase):
         self.peer = root / "peer.json"
         self.peer.write_text('{"day":"2026-12-02","slot":"12:00"}')
         self.args = SimpleNamespace(repo=self.repo, queue=self.queue, dry_run=True,
-                                    verify_cutover=False, gh="gh", peer_slot=self.peer)
-        publisher.write_json(self.state / "reservations.json", [])
-        publisher.write_json(self.state / "pawstcard-day.json", {"day": str(WHEN.date()), "no_publish": True})
+                                    verify_cutover=False, gh="gh", peer_slot=self.peer,
+                                    peer_root=root, pawstcard_queue=root / "pawstcard-queue")
+        schedules = patch.object(publisher.publish_peers, "installed_ticks", return_value=set())
+        self.schedules = schedules.start()
+        self.addCleanup(schedules.stop)
         publisher.write_json(self.state / "writer.json", publisher.WRITER)
         cutover = patch.object(publisher, "verify_cutover")
         self.cutover = cutover.start()
@@ -203,22 +206,49 @@ class ExternalPublishTest(unittest.TestCase):
         self.order("checked-post")
         self.args.dry_run = False
         real_gates = publisher.run_gates
-        for change in ("peer", "date"):
+        for change in ("peer", "pawstcard", "date", "during_final_peer_read"):
             with self.subTest(change=change):
+                self.schedules.side_effect = None
                 self.peer.write_text('{"day":"2026-12-02","slot":"12:00"}')
 
                 def gates(work, full):
                     real_gates(work, full=False)
                     if change == "peer":
                         self.peer.write_text('{"day":"2026-12-02","slot":"17:45"}')
+                    if change == "pawstcard":
+                        self.schedules.side_effect = lambda root, queue, site, when: (
+                            {1070} if site == "pawstcard" else set()
+                        )
 
-                times = iter([WHEN, WHEN + dt.timedelta(days=1) if change == "date" else WHEN, WHEN])
+                tomorrow = WHEN + dt.timedelta(days=1)
+                times = iter([WHEN, WHEN, tomorrow if change == "date" else WHEN, WHEN,
+                              tomorrow if change == "during_final_peer_read" else WHEN])
                 with (patch.object(publisher, "fetch_main"), patch.object(publisher, "git", wraps=publisher.git) as git,
                       patch.object(publisher, "run_gates", side_effect=gates)):
                     with self.assertRaises(publisher.RetryError):
                         self.tick(now=lambda: next(times))
                 self.assertFalse(any("push" in args for args, _ in git.call_args_list))
                 self.assertEqual(json.loads((self.state / "pending.json").read_text()), {})
+
+    def test_unknown_peer_schedule_soft_alert_preserves_pending_and_removes_unsafe_slot(self):
+        reviewed(self.queue, "checked-post")
+        self.order("checked-post")
+        publisher.write_json(self.state / "slot.json", {"day": str(WHEN.date()), "minute": 1070})
+        publisher.write_json(self.state / "pawstcard-day.json", {"day": str(WHEN.date()), "no_publish": True})
+        publisher.write_json(self.state / "reservations.json", [])
+        self.schedules.side_effect = publisher.publish_peers.PeerUnavailable("peer schedule unconfirmed")
+        pending = {"prior-post": self.head}
+        tick = publisher.publish_tick
+        with (patch.object(publisher, "fetch_main"), patch.object(publisher, "reconcile", return_value=pending),
+              patch.object(publisher, "publish_tick", side_effect=lambda args, state:
+                           tick(args, state, now=lambda: WHEN)),
+              patch.object(publisher, "run_gates") as gates):
+            self.assertEqual(self.cli("--publish"), 0)
+        gates.assert_not_called()
+        self.assertFalse((self.state / "slot.json").exists())
+        self.assertFalse((self.state / "FAILED").exists())
+        self.assertEqual(json.loads((self.state / "SOFT_ALERT").read_text()),
+                         {"reason": "peer schedule unconfirmed", "pending": pending})
 
     def test_missing_writer_approval_stops_before_build_or_push(self):
         reviewed(self.queue, "checked-post")
@@ -269,8 +299,8 @@ class ExternalPublishTest(unittest.TestCase):
 class SlotTest(unittest.TestCase):
     def test_fixed_slot_avoids_existing_windows_and_reserved_ticks(self):
         day = WHEN.date()
-        blocked = publisher.blocked_ticks(["2026-12-02T15:06:00+09:00"], day)
-        self.assertEqual(blocked, {15 * 60 + 5, 15 * 60 + 10, 15 * 60 + 15})
+        blocked = publisher.publish_peers.ticks_for_minutes([15 * 60 + 6])
+        self.assertEqual(blocked, {15 * 60, 15 * 60 + 5, 15 * 60 + 10})
         minute = publisher.slot_for(day, {16}, blocked)
         self.assertEqual(publisher.slot_for(day, {16}, blocked), minute)
         self.assertLessEqual(minute, publisher.LAST_SLOT)
@@ -282,34 +312,6 @@ class SlotTest(unittest.TestCase):
             when = WHEN.replace(hour=hour, minute=minute)
             self.assertFalse(publisher.can_publish(when, 12 * 60, {16}, blocked))
         self.assertTrue(publisher.can_publish(WHEN.replace(minute=54), 12 * 60, set(), set()))
-
-    def test_current_peer_slot_reserves_its_tick_and_stale_peer_is_unavailable(self):
-        with tempfile.TemporaryDirectory() as directory:
-            state = Path(directory)
-            peer = state / "peer.json"
-            publisher.write_json(state / "reservations.json", ["2026-12-02T15:14:00+09:00"])
-            publisher.write_json(peer, {"day": "2026-12-02", "slot": "17:45"})
-            publisher.write_json(state / "pawstcard-day.json", {"day": str(WHEN.date()), "no_publish": True})
-            self.assertEqual(publisher.peer_reservations(state, peer, WHEN),
-                             {910, 915, 920, 1060, 1065, 1070})
-            with self.assertRaisesRegex(publisher.RetryError, "today's ipe.rest"):
-                publisher.peer_reservations(state, peer, WHEN + dt.timedelta(days=1))
-
-    def test_pawstcard_floor_keeps_later_ticks_blocked_until_confirmed_published(self):
-        with tempfile.TemporaryDirectory() as directory:
-            state = Path(directory)
-            day = str(WHEN.date())
-            path = state / "pawstcard-day.json"
-            self.assertIn(16 * 60 + 5, publisher.pawstcard_ticks(state, WHEN))
-            publisher.write_json(path, {"day": day, "floor": "12:00"})
-            self.assertIsNone(publisher.slot_for(WHEN.date(), set(), publisher.pawstcard_ticks(state, WHEN)))
-            publisher.write_json(path, {"day": day, "floor": "16:05"})
-            blocked = publisher.pawstcard_ticks(state, WHEN)
-            self.assertNotIn(15 * 60 + 55, blocked)
-            self.assertIn(17 * 60 + 50, blocked)
-            publisher.write_json(path, {"day": day, "published": f"{day}T16:05:00+09:00"})
-            self.assertEqual(publisher.pawstcard_ticks(state, WHEN), {960, 965, 970})
-            self.assertIn(17 * 60 + 50, publisher.pawstcard_ticks(state, WHEN + dt.timedelta(days=1)))
 
     def test_reservation_added_after_plan_replaces_slot_and_persists_it(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -327,6 +329,38 @@ class SlotTest(unittest.TestCase):
             self.assertTrue((state / "slot.json").exists())
             self.assertIsNone(publisher.daily_slot(state, when, set(), held, dry_run=False))
             self.assertFalse((state / "slot.json").exists())
+
+
+class ScratchTest(unittest.TestCase):
+    def test_cleanup_retries_transient_directory_not_empty(self):
+        with tempfile.TemporaryDirectory() as directory:
+            real_rmtree = publisher.shutil.rmtree
+
+            def remove_on_retry(path):
+                if remove.call_count == 1:
+                    raise OSError(errno.ENOTEMPTY, "busy")
+                return real_rmtree(path)
+
+            with patch.object(publisher.shutil, "rmtree", side_effect=remove_on_retry) as remove:
+                with publisher.private_scratch(Path(directory)) as scratch:
+                    self.assertEqual(scratch.stat().st_mode & 0o777, 0o700)
+                    self.assertEqual(scratch.parent, Path(directory))
+            self.assertEqual(remove.call_count, 2)
+            self.assertFalse(scratch.exists())
+
+    def test_cleanup_failure_keeps_original_soft_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stderr = io.StringIO()
+            with (contextlib.redirect_stderr(stderr),
+                  patch.object(publisher, "remove_scratch", side_effect=OSError("private path"))):
+                with self.assertRaisesRegex(publisher.RetryError, "peer changed"):
+                    with publisher.private_scratch(Path(directory)):
+                        raise publisher.RetryError("peer changed")
+                with self.assertRaisesRegex(publisher.GateError, "could not remove private"):
+                    with publisher.private_scratch(Path(directory)):
+                        pass
+            self.assertIn("could not remove private publication scratch", stderr.getvalue())
+            self.assertNotIn("private path", stderr.getvalue())
 
 
 class CutoverTest(unittest.TestCase):
