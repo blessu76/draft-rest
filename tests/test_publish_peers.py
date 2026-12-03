@@ -156,6 +156,43 @@ class PeerScheduleTest(unittest.TestCase):
         self.assertIn(12 * 60, blocked)
         self.assertIn(17 * 60 + 50, blocked)
 
+    def test_pawstcard_completed_backfill_blocks_ticks_without_using_original_slot(self):
+        self.when = self.when.replace(hour=16, minute=15)
+        self.post("pawstcard", "old", published_at="2026-12-03T15:05+09:00")
+        self.post("pawstcard", "old.ko", published_at="2026-12-04T16:05+09:00")
+        blocked = self.pawstcard()
+        self.assertEqual(blocked, {16 * 60, 16 * 60 + 5, 16 * 60 + 10})
+        for minute in (0, 5, 10):
+            self.assertFalse(publisher.can_publish(self.when.replace(minute=minute), 16 * 60, set(), blocked))
+
+        self.queued("next", publish_at="2026-12-04T00:00-05:00")
+        blocked = self.pawstcard()
+        self.assertNotIn(15 * 60 + 15, blocked)
+        self.assertIn(16 * 60 + 30, blocked)
+
+    def test_pawstcard_original_cap_and_same_day_translation_ticks(self):
+        self.when = self.when.replace(hour=16, minute=15)
+        self.post("pawstcard", "old", published_at="2026-12-03T13:00+09:00")
+        self.post("pawstcard", "today", published_at="2026-12-04T15:05+09:00")
+        self.post("pawstcard", "today.ko", published_at="2026-12-04T15:05+09:00")
+        self.post("pawstcard", "old.ko", published_at="2026-12-04T16:05+09:00")
+        self.queued("next", publish_at="2026-12-04T00:00-05:00")
+        self.assertEqual(self.pawstcard(), {hour * 60 + minute for hour in (15, 16) for minute in (0, 5, 10)})
+
+    def test_pawstcard_unconfirmed_public_translation_holds(self):
+        self.post("pawstcard", "old", published_at="2026-12-03T13:00+09:00")
+        for meta in ({"published_at": "2026-12-04T14:31+09:00"},
+                     {"published_at": "not a time"}, {}):
+            with self.subTest(meta=meta):
+                self.post("pawstcard", "old.ko", **meta)
+                with self.assertRaisesRegex(peers.PeerUnavailable, "pawstcard"):
+                    self.pawstcard()
+
+        self.post("pawstcard", "old.ko", published_at="2026-12-03T13:00+09:00")
+        self.post("pawstcard", "orphan.ko", published_at="2026-12-04T14:15+09:00")
+        with self.assertRaisesRegex(peers.PeerUnavailable, "pawstcard"):
+            self.pawstcard()
+
     def test_future_and_duplicate_publications_hold(self):
         self.post("pawstcard", "future", published_at="2026-12-04T15:00+09:00")
         with self.assertRaisesRegex(peers.PeerUnavailable, "pawstcard"):

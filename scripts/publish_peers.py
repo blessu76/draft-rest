@@ -228,30 +228,28 @@ import datetime as dt
 import json
 from slot_rules import check, bj
 
-now, published, floors, backfill = json.load(sys.stdin)
+now, published, translations, floors, backfill = json.load(sys.stdin)
 now = dt.datetime.fromisoformat(now)
 published = sorted(bj.parse_kst_stamp(stamp) for stamp in published)
+translations = [bj.kst(bj.parse_kst_stamp(stamp)) for stamp in translations]
 floors = [bj.parse_stamp(stamp) for stamp in floors]
 actual = [bj.kst(stamp) for stamp in published if bj.kst(stamp).date() == now.date()]
-if len(actual) > 1 or any(stamp > now for stamp in published):
+if len(actual) > 1 or any(stamp > now for stamp in published + translations):
     raise ValueError("unconfirmed Pawstcard publication")
+# Translations protect their actual publication times. Only originals drive slot gates.
+minutes = {stamp.hour * 60 + stamp.minute for stamp in actual + translations if stamp.date() == now.date()}
 if backfill:
     # The installed publisher can push a queued translation of a live original
     # independently of the one-original-per-day slot gate.
-    minutes = range(12 * 60, 18 * 60)
-elif actual:
-    minutes = [actual[0].hour * 60 + actual[0].minute]
-elif not floors:
-    minutes = []
-else:
+    minutes.update(range(12 * 60, 18 * 60))
+elif not actual and floors:
     floor = min(floors)
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    minutes = []
     for m in range(12 * 60, 18 * 60):
         stamp = midnight + dt.timedelta(minutes=m)
         if stamp >= floor and check(stamp, published) is None:
-            minutes.append(m)
-print(json.dumps(list(minutes)))
+            minutes.add(m)
+print(json.dumps(sorted(minutes)))
 """
 
 
@@ -266,12 +264,18 @@ def pawstcard_queue(queue):
 
 def pawstcard_ticks(repo, paths, queue, entries, when):
     published, public_names = {}, {path.name for path in paths}
+    translations = []
     for path in paths:
-        if path.suffix != ".md" or "." in path.stem or path.name.lower() == "readme.md":
+        if path.suffix != ".md" or path.name.lower() == "readme.md":
             continue
         meta = front_matter(path, {b"published_at", b"draft"})
-        if not drafted(meta):
+        slug, dot, _ = path.stem.rpartition(".")
+        if dot:
+            translations.append((slug, meta[b"published_at"]))
+        elif not drafted(meta):
             published[path.stem] = meta[b"published_at"]
+    if any(slug not in published for slug, _ in translations):
+        raise ValueError("unconfirmed Pawstcard translation source")
     floors = []
     backfill = False
     for path in sorted(entries):
@@ -286,7 +290,8 @@ def pawstcard_ticks(repo, paths, queue, entries, when):
             raise ValueError("unconfirmed Pawstcard queue entry")
         if not drafted(meta):
             floors.append(meta[b"publish_at"])
-    return run_rules(repo, PAWSTCARD_RULES, [when.isoformat(), list(published.values()), floors, backfill])
+    return run_rules(repo, PAWSTCARD_RULES, [when.isoformat(), list(published.values()),
+                                             [stamp for _, stamp in translations], floors, backfill])
 
 
 def installed_ticks(root, queue, site, when):
