@@ -47,8 +47,16 @@ class ExternalPublishTest(unittest.TestCase):
         self.state.mkdir()
         self.repo = self.state / "repo"
         self.queue = root / "private"
-        publisher.git(ROOT, "clone", "--quiet", "--shared", "--no-checkout", "--", str(ROOT), str(self.repo))
-        self.head = publisher.git(self.repo, "rev-parse", "HEAD").stdout.strip()
+        # Reuse the tracked tree while giving simulated pushes a complete history in CI.
+        objects = publisher.git(ROOT, "rev-parse", "--path-format=absolute", "--git-path", "objects").stdout.strip()
+        tree = publisher.git(ROOT, "rev-parse", "HEAD^{tree}").stdout.strip()
+        publisher.git(self.state, "init", "--quiet", "--initial-branch=main", str(self.repo))
+        (self.repo / ".git/objects/info/alternates").write_text(objects + "\n", encoding="utf-8")
+        self.head = publisher.git(
+            self.repo, *publisher.auto_publish.BOT, "commit-tree", tree, "-m", "Test site snapshot",
+        ).stdout.strip()
+        publisher.git(self.repo, "update-ref", "HEAD", self.head)
+        publisher.git(self.repo, "remote", "add", "origin", str(self.repo))
         publisher.git(self.repo, "update-ref", publisher.MAIN, self.head)
         self.peer = root / "peer.json"
         self.peer.write_text('{"day":"2026-12-02","slot":"12:00"}')
